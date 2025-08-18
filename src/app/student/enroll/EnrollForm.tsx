@@ -13,7 +13,7 @@ import {
   addToast,
 } from "@heroui/react";
 import { useRouter } from "next/navigation";
-import React, { FormEvent, useState } from "react";
+import React from "react";
 import { GiPadlock } from "react-icons/gi";
 import { CalendarDate } from "@heroui/system/dist/types";
 import { getLocalTimeZone, today } from "@internationalized/date";
@@ -25,92 +25,72 @@ import { IoImage } from "react-icons/io5";
 
 import { dateValueToDate } from "@/lib/utils";
 import { Sex, Shift } from "@/../generated/prisma";
-import { EnrollSchema } from "@/lib/schema/enrollSchema";
+import { enrollSchema, EnrollSchema } from "@/lib/schema/enrollSchema";
 import { createStudent, deleteImage } from "@/actions/memberActions";
+
+import { useForm, Controller } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+
 
 export default function EnrollForm() {
   const router = useRouter();
-  const [errors, setErrors] = useState({
-    name: true,
-    dateOfBirth: true,
-    sex: true,
-    class: true,
-    shift: true,
-    certificate: true,
-    nationalId: true,
-  });
-  const [wasSubmitted, setWasSubmitted] = useState(false);
-  const [canISubmit, setCanISubmit] = useState(false)
-  const [formData, setFormData] = useState<Partial<EnrollSchema>>({
-    sex: "MASCULINE",
-    shift: undefined,
+
+  const {
+    control,
+    register,
+    handleSubmit,
+    setValue,
+    watch,
+    formState: { errors, isSubmitting },
+  } = useForm<EnrollSchema>({
+    resolver: zodResolver(enrollSchema),
+    mode: 'onTouched',
+    defaultValues: {
+      sex: Sex.MASCULINE,
+    },
   });
 
+  const classValue = watch("class"); // watch academic year to decide if certificate is required
+
+  // Cloudinary upload handlers
   function nationalChange(result: CloudinaryUploadWidgetResults) {
     if (result.info && typeof result.info === "object") {
-      if (formData.nationalIdCard !== undefined) {
-        deleteImage(formData.nationalIdCard);
-      }
       const public_id = result.info.secure_url;
-
-      setFormData((prev) => ({
-        ...prev,
-        nationalIdCard: public_id,
-      }));
-      validate()
+      setValue("nationalIdCard", public_id, { shouldValidate: true });
     }
   }
+
   function certificateChange(result: CloudinaryUploadWidgetResults) {
     if (result.info && typeof result.info === "object") {
-      if (formData.certificate !== undefined) {
-        deleteImage(formData.certificate);
-      }
       const public_id = result.info.secure_url;
-
-      setFormData((prev) => ({
-        ...prev,
-        certificate: public_id,
-      }));
-      validate()
+      setValue("certificate", public_id, { shouldValidate: true });
     }
   }
 
-  function validate() {
-    setErrors({
-      name: formData.name == undefined || formData.name?.length < 3,
-      dateOfBirth: formData.dateOfBirth == undefined,
-      sex: formData.sex == undefined,
-      class: formData.class == undefined,
-      shift: formData.shift == undefined,
-      certificate: formData.shift == undefined,
-      nationalId: formData.nationalIdCard == undefined,
-    });
+  // Submit
+  const onSubmit = async (data: EnrollSchema) => {
+    // Extra runtime rule: certificate required if class !== 1
+    if (data.class !== 1 && !data.certificate) {
+      addToast({
+        title: "Certificate is required for students beyond first year.",
+        color: "danger",
+        timeout: 3000,
+      });
+      return;
+    }
 
-    console.log(formData)
-
-
-    setCanISubmit(!Object.values(errors).some((value) => value === false));
-    return canISubmit
-  }
-  async function handleSubmit(e: FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    setWasSubmitted(true);
-    if (validate()) {
-      const result = await createStudent(formData as EnrollSchema);
-
-      if (result.status === "success") {
-        router.push("/");
-      } else {
-        console.log(result.error);
-        addToast({
-          title: result.error as string,
-          shouldShowTimeoutProgress: true,
-          color: "danger",
-          timeout: 3000,
-        });
-      }
-    } else console.log("invalido");
-  }
+    const result = await createStudent(data);
+    if (result.status === "success") {
+      router.push("/");
+    } else {
+      addToast({
+        title: result.error as string,
+        shouldShowTimeoutProgress: true,
+        color: "danger",
+        timeout: 3000,
+      });
+    }
+  };
 
   return (
     <Card className="w-full sm:w-[80%] mt-6">
@@ -124,162 +104,167 @@ export default function EnrollForm() {
       </CardHeader>
 
       <CardBody>
-        <form onSubmit={handleSubmit}>
+        <form onSubmit={handleSubmit(onSubmit)}>
           <div className="space-y-4 flex flex-col gap-3 px-4 py-3">
-            <div className="flex  gap-2 flex-col">
-              <div className="pb-2">
-                <p className="text-xl mb-1 py-3">Student personal details</p>
-                <div className="flex flex-col gap-4 sm:gap-8 sm:flex-row pb-2">
-                  <Input
-                    className=""
-                    errorMessage="The name must have at least 4 characters"
-                    isInvalid={wasSubmitted && errors.name}
-                    label="Student's Name: "
-                    variant="bordered"
-                    onChange={(e) => {
-                      setFormData((prev) => ({
-                        ...prev,
-                        name: e.target.value,
-                      }));
-                      validate();
-                    }}
-                  />
+            {/* Personal Details */}
+            <div className="pb-2">
+              <p className="text-xl mb-1 py-3">Student personal details</p>
+              <div className="flex flex-col gap-4 sm:gap-8 sm:flex-row pb-2">
+                <Input
+                  label="Student's Name"
+                  variant="bordered"
+                  {...register("name")}
+                  isInvalid={!!errors.name}
+                  errorMessage={errors.name?.message}
+                />
 
-                  <DatePicker
-                    showMonthAndYearPickers
-                    isInvalid={wasSubmitted && errors.dateOfBirth}
-                    label="Student's date of birth"
-                    maxValue={today(getLocalTimeZone()).subtract({ years: 6 })}
-                    onChange={(e) => {
-                      setFormData((prev) => ({
-                        ...prev,
-                        dateOfBirth: dateValueToDate(e as CalendarDate),
-                      }));
-                      validate()
-                    }}
-                  />
-                </div>
-                <RadioGroup
-                  defaultValue={Sex.MASCULINE}
-                  label="Sex"
-                  orientation="horizontal"
-                  onValueChange={(e) => {
-                    setFormData((prev) => ({
-                      ...prev,
-                      sex: e as Sex,
-                    }));
-                    validate()
-                  }}
-                >
-                  <Radio value={Sex.MASCULINE}>Masculine</Radio>
-                  <Radio value={Sex.FEMININE}>Feminine</Radio>
-                </RadioGroup>
+                <Controller
+                  name="dateOfBirth"
+                  control={control}
+                  render={({ field }) => (
+                    <DatePicker
+                      showMonthAndYearPickers
+                      label="Student's date of birth"
+                      maxValue={today(getLocalTimeZone()).subtract({ years: 6 })}
+                      onChange={(e) =>
+                        field.onChange(dateValueToDate(e as CalendarDate))
+                      }
+                      isInvalid={!!errors.dateOfBirth}
+                    />
+                  )}
+                />
               </div>
-              <div className="flex flex-col gap-3">
-                <p className="text-xl mt-3 ">Academic details</p>
+
+              <Controller
+                name="sex"
+                control={control}
+                render={({ field }) => (
+                  <RadioGroup
+                    {...field}
+                    label="Sex"
+                    orientation="horizontal"
+                    value={field.value}
+                    onValueChange={field.onChange}
+                  >
+                    <Radio value={Sex.MASCULINE}>Masculine</Radio>
+                    <Radio value={Sex.FEMININE}>Feminine</Radio>
+                  </RadioGroup>
+                )}
+              />
+            </div>
+
+            {/* Academic Details */}
+            <div className="flex flex-col gap-3">
+              <p className="text-xl mt-3">Academic details</p>
+              <div className="flex flex-col gap-4 sm:flex-row sm:gap-8">
+                <Controller
+                  name="class"
+                  control={control}
+                  render={({ field }) => (
+                    <Select
+                      label="Academic year"
+                      isInvalid={!!errors.class}
+                      selectedKeys={field.value ? [field.value.toString()] : []}
+                      onSelectionChange={(keys) => {
+                        const val = keys.anchorKey
+                          ? parseInt(keys.anchorKey as string)
+                          : undefined;
+                        field.onChange(val);
+                      }}
+                    >
+                      <SelectItem key={"1"}>First year</SelectItem>
+                      <SelectItem key={"2"}>Second year</SelectItem>
+                      <SelectItem key={"3"}>Third year</SelectItem>
+                      <SelectItem key={"4"}>Fourth year</SelectItem>
+                      <SelectItem key={"5"}>Fifth year</SelectItem>
+                    </Select>
+                  )}
+                />
+
+                <Controller
+                  name="shift"
+                  control={control}
+                  render={({ field }) => (
+                    <Select
+                      label="Shift"
+                      isInvalid={!!errors.shift}
+                      selectedKeys={field.value ? [field.value] : []}
+                      onSelectionChange={(keys) =>
+                        field.onChange(keys.anchorKey as Shift)
+                      }
+                    >
+                      <SelectItem key={Shift.DAYTIME}>
+                        Morning (6h-13h)
+                      </SelectItem>
+                      <SelectItem key={Shift.NIGHTTIME}>
+                        Afternoon (10h-17h)
+                      </SelectItem>
+                    </Select>
+                  )}
+                />
+              </div>
+
+              {/* Documentation */}
+              <div className="flex gap-2 flex-col">
+                <p className="text-xl mt-3 pb-3">Documentation</p>
+
                 <div className="flex flex-col gap-4 sm:flex-row sm:gap-8">
-                  <Select
-                    isInvalid={wasSubmitted && errors.class}
-                    label="Academic year"
-                    onSelectionChange={(keys) => {
-                      if (keys.anchorKey !== undefined) {
-                        setFormData((prev) => ({
-                          ...prev,
-                          class: parseInt(keys.anchorKey as string),
-                        }));
-                        validate();
-                      }
-                    }}
-                  >
-                    <SelectItem key={"1"}>First year</SelectItem>
-                    <SelectItem key={"2"}>Second year</SelectItem>
-                    <SelectItem key={"3"}>Third year</SelectItem>
-                    <SelectItem key={"4"}>Forth year</SelectItem>
-                    <SelectItem key={"5"}>Fifth year</SelectItem>
-                  </Select>
-                  <Select
-                    isInvalid={wasSubmitted && errors.shift}
-                    label="Shift"
-                    onSelectionChange={(keys) => {
-                      if (keys.anchorKey !== undefined) {
-                        setFormData((prev) => ({
-                          ...prev,
-                          shift: keys.anchorKey as Shift,
-                        }));
-                        validate()
-                      }
-                    }}
-                  >
-                    <SelectItem key={Shift.DAYTIME}>
-                      Morning (6h-13h)
-                    </SelectItem>
-                    <SelectItem key={Shift.NIGHTTIME}>
-                      Afternoon (10h-17h)
-                    </SelectItem>
-                  </Select>
-                </div>
+                  <div className="flex-1">
+                    <CldUploadButton
+                      className="flex items-center gap-2 bg-secondary-500 text-white py-2 px-4 rounded-lg hover:bg-secondary/70"
+                      options={{
+                        maxFiles: 1,
+                        resourceType: 'image',
+                        clientAllowedFormats: ["jpg", "jpeg", "png", "webp"]
+                      }}
+                      signatureEndpoint={"/api/sign-image"}
+                      uploadPreset="nm-testing"
+                      onSuccess={nationalChange}
+                    >
+                      <IoImage size={24} />
+                      Upload National ID Card
+                    </CldUploadButton>
+                    {errors.nationalIdCard && (
+                      <p className="text-sm text-red-500">
+                        {errors.nationalIdCard.message}
+                      </p>
+                    )}
+                  </div>
 
-                <div className="flex  gap-2 flex-col">
-                  <p className="text-xl mt-3 pb-3 ">Documentation</p>
-
-                  <div className="flex flex-col gap-4 sm:flex-row sm:gap-8">
-                    <div className="flex-1">
+                  <div className="flex-1">
+                    {classValue !== 1 && (
                       <CldUploadButton
-                        className="flex  items-center gap-2 bg-secondary-500 text-white py-2 px-4 rounded-lg hover:bg-secondary/70"
-                        options={{ maxFiles: 1 }}
+                        className="flex items-center gap-2 bg-secondary-500 text-white py-2 px-4 rounded-lg hover:bg-secondary/70"
+                        options={{
+                          maxFiles: 1,
+                          resourceType: 'image',
+                          clientAllowedFormats: ["jpg", "jpeg", "png", "webp"]
+                        }}
                         signatureEndpoint={"/api/sign-image"}
                         uploadPreset="nm-testing"
-                        onSuccess={nationalChange}
+                        onSuccess={certificateChange}
                       >
                         <IoImage size={24} />
-                        {formData.nationalIdCard === undefined
-                          ? "Upload "
-                          : "Change "}
-                        National ID Card
+                        Upload Certificate
                       </CldUploadButton>
-                      {wasSubmitted && errors.nationalId && (
-                        <p className="text-sm text-red-500">
-                          A national id card is required
-                        </p>
-                      )}
-                    </div>
-                    <div className="flex-1">
-                      {(formData.class != 1 ||
-                        formData.class === undefined) && (
-                          <>
-                            <CldUploadButton
-                              className="flex  items-center gap-2 bg-secondary-500 text-white py-2 px-4 rounded-lg hover:bg-secondary/70"
-                              options={{ maxFiles: 1 }}
-                              signatureEndpoint={"/api/sign-image"}
-                              uploadPreset="nm-testing"
-                              onSuccess={certificateChange}
-                            >
-                              <IoImage size={24} />
-                              {formData.certificate === undefined
-                                ? "Upload "
-                                : "Change "}
-                              Certificate
-                            </CldUploadButton>
-
-                            {wasSubmitted && errors.certificate && (
-                              <p className="text-sm text-red-500">
-                                A certificate is required
-                              </p>
-                            )}
-                          </>
-                        )}
-                    </div>
+                    )}
                   </div>
                 </div>
               </div>
-
-              <Button className="mt-4" color="secondary" type="submit" isDisabled={!canISubmit}>
-                Submit
-              </Button>
             </div>
+
+            <Button
+              className="mt-4"
+              color="secondary"
+              type="submit"
+              isLoading={isSubmitting}
+            >
+              Submit
+            </Button>
           </div>
         </form>
       </CardBody>
     </Card>
   );
 }
+
